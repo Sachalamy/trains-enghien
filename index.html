@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Trains Enghien</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Trains">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<link rel="apple-touch-icon" href="icone.png">
+<!--
+  Écran « prochains trains » pour un vieil iPhone posé au mur.
+  Lit le relais Google du panneau LED (même JSON que le panneau) :
+    {"passages":[{"t":…,"a":…,"q":false,"s":false,"d":"Paris Nord"}], "alerte":"…"}
+  Réglages : touche deux fois l'écran (ou touche R sur un ordinateur).
+  Adresse de test sans relais : …/index.html#demo
+-->
+<style>
+:root{
+  --fond:#000; --texte:#f2f2f2; --doux:#8e8e93; --trait:#1d1d1f;
+  --ligne:#aa5023; --vert:#30d158; --orange:#ff8c00; --jaune:#ffdc00; --rouge:#ff453a; --gris:#5a5a5e;
+}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;background:var(--fond);color:var(--texte);overflow:hidden}
+body{font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none;
+  -webkit-touch-callout:none;touch-action:manipulation;-webkit-text-size-adjust:100%}
+@keyframes pouls{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#app{position:fixed;inset:0;display:flex;flex-direction:column;gap:2.2vh;
+  padding:max(12px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right))
+          max(8px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));
+  transition:transform 3s ease,opacity 2s}
+body.tamise #app{opacity:.6}
+header{display:flex;align-items:center;gap:.6em;font-size:clamp(15px,4.4vh,24px);line-height:1.15}
+.badge{flex:none;display:inline-grid;place-items:center;width:1.65em;height:1.65em;border-radius:.32em;
+  background:var(--ligne);color:#fff;font-weight:800}
+.trajet{flex:1;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trajet i{font-style:normal;color:var(--doux);font-weight:500}
+.trajet .court{display:none}
+#date{color:var(--doux);white-space:nowrap}
+#heure{font-size:1.85em;font-weight:750;letter-spacing:-.01em}
+#alerte{display:flex;gap:.55em;align-items:flex-start;background:#2b1900;color:#ffb347;border-radius:.55em;
+  padding:.45em .75em;font-size:clamp(13px,3.5vh,19px);line-height:1.25}
+#alerte svg{flex:none;width:1.15em;height:1.15em;margin-top:.05em}
+#alerte p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+</style>
+<div id="app">
+  <header>
+    <span class="badge">H</span>
+    <span class="trajet"><span class="long">Enghien-les-Bains</span><span class="court">Enghien</span> <i>→</i> Paris Nord</span>
+    <span id="date"></span>
+    <span id="heure">--:--</span>
+  </header>
+
+  <div id="alerte" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22L12 2zm0 6 .9 7h-1.8L12 8zm0 9.2a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6z"/></svg>
+    <p id="alerteTxt"></p>
+  </div>
+
+<style>
+main{flex:1;display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:4vw;min-height:0}
+#hero{display:flex;flex-direction:column;justify-content:center;min-height:0;overflow:hidden}
+.etiquette{color:var(--doux);font-size:clamp(13px,3.6vh,20px);font-weight:600}
+.grand{font-size:clamp(64px,min(33vh,19vw),260px);font-weight:800;line-height:.95;letter-spacing:-.035em;
+  color:var(--vert);white-space:nowrap}
+.grand small{font-size:.3em;font-weight:700;letter-spacing:0;margin-left:.12em}
+#hInfo{font-size:clamp(15px,4.4vh,26px);margin-top:.15em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hInfo b{color:var(--jaune);font-weight:700}
+#hPars{margin-top:.35em;font-size:clamp(16px,5vh,30px);font-weight:750;display:flex;align-items:center;gap:.45em}
+#hPars::before{content:"";flex:none;width:.6em;height:.6em;border-radius:50%;background:currentColor}
+#hero.ok #hPars{color:var(--vert)}
+#hero.file .grand,#hero.file #hPars{color:var(--orange)}
+#hero.file #hPars::before{animation:pouls 1.1s infinite}
+#hero.vide .grand{color:var(--gris)}
+#hero.vide #hPars,#hero.sansMarche #hPars{display:none}
+#hero.sansMarche .grand{color:var(--texte)}
+
+#liste{list-style:none;display:flex;flex-direction:column;justify-content:center;min-height:0;overflow:hidden;
+  font-size:clamp(16px,5.4vh,32px)}
+#liste li{display:grid;grid-template-columns:3.1em minmax(0,1fr) auto 3.7em;align-items:baseline;gap:.55em;
+  padding:.3em .5em;border-bottom:1px solid var(--trait);flex:none}
+#liste .h{font-weight:700}
+#liste .d{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c7c7cc;font-size:.9em}
+#liste .r{color:var(--jaune);font-weight:700;font-size:.78em}
+#liste .m{font-weight:750;text-align:right}
+#liste li.ok .m{color:var(--vert)}
+#liste li.file .m{color:var(--orange)}
+#liste li.tard,#liste li.tard .d,#liste li.tard .m{color:var(--gris)}
+#liste li.supp .h,#liste li.supp .m{color:var(--gris);text-decoration:line-through}
+#liste li.supp .d{color:var(--rouge);font-weight:700}
+#liste li.choisi{background:#121214;border-radius:.4em;border-bottom-color:transparent}
+
+footer{display:flex;justify-content:space-between;gap:1em;font-size:clamp(11px,2.9vh,15px);color:#4a4a4e;white-space:nowrap}
+footer .attention{color:var(--orange)}
+
+@media (orientation:portrait){
+  #app{gap:2vh}
+  header{font-size:clamp(15px,4.6vw,22px)}
+  #date,.trajet .long{display:none}
+  .trajet .court{display:inline}
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:3vh}
+  #hero{padding-top:2vh}
+  .grand{font-size:clamp(64px,36vw,280px)}
+  #hInfo,#hPars{font-size:clamp(15px,5.4vw,30px)}
+  .etiquette{font-size:clamp(13px,4.4vw,22px)}
+  #liste{font-size:clamp(16px,6vw,34px)}
+  #alerte{font-size:clamp(13px,3.9vw,19px)}
+  #alerte p{-webkit-line-clamp:3}
+  footer{font-size:clamp(11px,3.2vw,15px)}
+}
+</style>
+  <main>
+    <section id="hero" class="vide">
+      <div class="etiquette">Prochain train</div>
+      <div class="grand" id="hGrand">—</div>
+      <div id="hInfo">En attente des horaires…</div>
+      <div id="hPars"></div>
+    </section>
+    <ol id="liste"></ol>
+  </main>
+
+  <footer>
+    <span id="etat">Chargement…</span>
+    <span id="source">Ligne H · temps réel IDFM</span>
+  </footer>
+</div>
+
+<style>
+#nuit{position:fixed;inset:0;background:#000;display:none}
+body.nuit #nuit{display:block}
+body.nuit #app{display:none}
+#nuitTxt{position:absolute;color:#38383a;text-align:center;font-size:clamp(16px,5vh,28px);line-height:1.3;
+  transform:translate(-50%,-50%);transition:left 3s,top 3s}
+#nuitTxt b{display:block;font-size:2em;font-weight:700}
+</style>
+<div id="nuit"><div id="nuitTxt" style="left:50%;top:50%"><b id="nHeure">--:--</b>Bonne nuit les petits</div></div>
+
+<style>
+#reglages{position:fixed;inset:0;background:rgba(0,0,0,.94);overflow:auto;-webkit-overflow-scrolling:touch;
+  padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 40px max(20px,env(safe-area-inset-left));
+  -webkit-user-select:text;user-select:text}
+#reglages form{max-width:620px;margin:0 auto;display:grid;gap:16px;font-size:16px;line-height:1.45}
+#reglages h2{font-size:26px;line-height:1.1}
+#reglages label{display:grid;gap:6px;color:#d1d1d6;font-weight:600}
+#reglages input{font:inherit;font-weight:400;color:#fff;background:#1c1c1e;border:1px solid #3a3a3c;border-radius:10px;
+  padding:11px 12px;width:100%}
+#reglages input:focus{outline:2px solid var(--orange);outline-offset:1px}
+.deux{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.boutons{display:flex;flex-wrap:wrap;gap:10px}
+.boutons button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:10px;border:0;
+  background:#2c2c2e;color:#fff;cursor:pointer}
+.boutons button[type=submit]{background:var(--ligne)}
+.boutons button:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+#fMsg{min-height:1.45em;font-weight:600}
+#fMsg.bon{color:var(--vert)} #fMsg.mal{color:var(--orange)}
+.aide{color:var(--doux);font-size:14px}
+</style>
+<div id="reglages" hidden>
+  <form id="form" novalidate>
+    <h2>Réglages de l'écran</h2>
+    <label>Adresse de ton relais Google (celle du panneau, qui finit par /exec)
+      <input id="fRelais" type="url" placeholder="https://script.google.com/macros/s/…/exec"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    </label>
+    <div class="deux">
+      <label>Minutes de la porte au quai
+        <input id="fMarche" type="number" min="0" max="60" step="1" inputmode="numeric">
+      </label>
+      <label>Minutes de « pars maintenant »
+        <input id="fMarge" type="number" min="0" max="15" step="1" inputmode="numeric">
+      </label>
+    </div>
+    <p id="fMsg"></p>
+    <div class="boutons">
+      <button type="submit">Enregistrer et tester</button>
+      <button type="button" id="fDemo">Voir la démo</button>
+      <button type="button" id="fFermer">Fermer</button>
+    </div>
+    <p class="aide">Une fois enregistré, épingle la page : dans Safari, bouton Partager, puis
+      « Sur l'écran d'accueil ». Les réglages voyagent avec l'icône.
+      Pour revenir ici plus tard, touche deux fois l'écran.</p>
+  </form>
+</div>
+
+<script>
+{
+  // ---------------------------------------------------------------
+  //  Réglages
+  // ---------------------------------------------------------------
+  const CLE = 'ecranTrainsEnghien';
+  const DEFAUT = { relais: '', marche: 10, marge: 3, demo: false };
+  const RETARD_MIN_AFFICHE = 2;      // minutes : en dessous, pas de « +1 »
+  const INTERVALLE_S = 60;           // le relais garde PRIM en cache 90 s
+  const INTERVALLE_ERREUR_S = 30;
+  const PERIME_S = 5 * 60;           // au-delà : avertissement
+  const TROP_VIEUX_S = 30 * 60;      // au-delà : on n'affiche plus les trains
+  const NUIT_DEBUT = 1, NUIT_FIN = 5; // comme le panneau : pas de requête entre 1 h et 5 h
+  const TAMISE_DEBUT = 22, TAMISE_FIN = 7;
+
+  const $ = id => document.getElementById(id);
+  const chargeLe = Date.now();
+
+  // Les réglages viennent de l'adresse (#relais=…&marche=…, gardée par l'icône de
+  // l'écran d'accueil) ou de la mémoire de l'app. Chaque enregistrement porte un
+  // numéro v : des réglages changés plus tard dans l'app l'emportent sur ceux de l'icône.
+  let adresseAppliquee = false;
+  function lireConfig() {
+    let stocke = null;
+    try { stocke = JSON.parse(localStorage.getItem(CLE) || 'null'); } catch (e) {}
+    const h = new URLSearchParams(location.hash.slice(1));
+    const adresse = {};
+    if (h.has('relais')) { adresse.relais = h.get('relais'); adresse.demo = false; }
+    if (h.has('marche')) adresse.marche = nombre(h.get('marche'), DEFAUT.marche);
+    if (h.has('marge')) adresse.marge = nombre(h.get('marge'), DEFAUT.marge);
+    if (h.has('demo')) adresse.demo = h.get('demo') !== '0';
+    const v = parseInt(h.get('v'), 10) || 0;     // 0 : adresse tapée à la main
+    adresseAppliquee = Object.keys(adresse).length > 0 && (!v || !stocke || v > (stocke.v || 0));
+    const c = Object.assign({}, DEFAUT, stocke || {}, adresseAppliquee ? adresse : {});
+    if (adresseAppliquee && v) c.v = v;
+    return c;
+  }
+  function nombre(v, defaut) {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) && n >= 0 ? Math.min(n, 60) : defaut;
+  }
+  function enregistrerConfig() {
+    cfg.v = Date.now();
+    try { localStorage.setItem(CLE, JSON.stringify(cfg)); } catch (e) {}
+    // Les réglages vont aussi dans l'adresse : l'icône de l'écran d'accueil les garde.
+    const h = new URLSearchParams();
+    if (cfg.demo) h.set('demo', '1');
+    else if (cfg.relais) h.set('relais', cfg.relais);
+    h.set('marche', cfg.marche);
+    h.set('marge', cfg.marge);
+    h.set('v', cfg.v);
+    try { history.replaceState(null, '', '#' + h.toString()); } catch (e) {}
+  }
+
+  let cfg = lireConfig();
+  if (adresseAppliquee) { try { localStorage.setItem(CLE, JSON.stringify(cfg)); } catch (e) {} }
+
+  // ---------------------------------------------------------------
+  //  Outils
+  // ---------------------------------------------------------------
+  const deux = n => String(n).padStart(2, '0');
+  const hhmm = ms => { const d = new Date(ms); return deux(d.getHours()) + ':' + deux(d.getMinutes()); };
+  const dateFr = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const dateLongue = ms => { const s = dateFr.format(new Date(ms)); return s.charAt(0).toUpperCase() + s.slice(1); };
+  const entre = (h, debut, fin) => debut < fin ? (h >= debut && h < fin) : (h >= debut || h < fin);
+  const hasard = (a, b) => a + Math.random() * (b - a);
+
+  function el(tag, classe, texte) {
+    const e = document.createElement(tag);
+    if (classe) e.className = classe;
+    if (texte != null) e.textContent = texte;
+    return e;
+  }
+
+  // ---------------------------------------------------------------
+  //  Données
+  // ---------------------------------------------------------------
+  let donnees = null;     // { passages, alerte, recu }
+  let erreur = '';
+  let enCours = false;
+  let minuteur = null;
+
+  function texteErreur(j) {
+    if (j.erreur === 'http') {
+      if (j.code === 401 || j.code === 403) return 'Clé PRIM refusée (' + j.code + ')';
+      if (j.code === 429) return 'Quota PRIM dépassé';
+      return 'Erreur PRIM ' + j.code;
+    }
+    if (j.erreur === 'connexion') return 'PRIM ne répond pas';
+    return 'Erreur du relais (' + j.erreur + ')';
+  }
+
+  async function interroger(relais) {
+    const url = relais + (relais.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const delai = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
+    let r;
+    try {
+      r = await fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+    } catch (e) {
+      throw new Error(navigator.onLine === false ? 'Pas de réseau' : 'Relais injoignable');
+    } finally {
+      if (delai) clearTimeout(delai);
+    }
+    if (!r.ok) throw new Error('Relais : erreur HTTP ' + r.status);
+    let j;
+    try { j = await r.json(); } catch (e) { throw new Error('Réponse illisible (adresse du relais ?)'); }
+    if (j && j.erreur) throw new Error(texteErreur(j));
+    if (!j || !Array.isArray(j.passages)) throw new Error('Réponse inattendue du relais');
+    return { passages: j.passages, alerte: j.alerte || '', recu: Date.now() };
+  }
+
+  function demo() {
+    const n = Math.floor(Date.now() / 1000);
+    const dans = m => n + m * 60 + 25;
+    const k = cfg.marche;
+    return {
+      passages: [
+        { t: dans(Math.max(k - 4, 2)), a: dans(Math.max(k - 4, 2)), q: false, s: false, d: 'Paris Nord' },
+        { t: dans(k + 9), a: dans(k + 6), q: false, s: false, d: 'Paris Nord' },
+        { t: dans(k + 19), a: dans(k + 19), q: false, s: false, d: 'Paris Nord' },
+        { t: dans(k + 26), a: dans(k + 26), q: false, s: true, d: 'Paris Nord' },
+        { t: dans(k + 34), a: dans(k + 34), q: false, s: false, d: 'Paris Nord' },
+        { t: dans(k + 49), a: dans(k + 49), q: false, s: false, d: 'Paris Nord' }
+      ],
+      alerte: 'Démo : travaux, trafic réduit entre Ermont-Eaubonne et Paris Nord après 21 h 30.',
+      recu: Date.now()
+    };
+  }
+
+  async function charger() {
+    clearTimeout(minuteur);
+    const h = new Date().getHours();
+    let prochain = INTERVALLE_S;
+
+    if (cfg.demo) {
+      const vivants = donnees && donnees.passages.filter(p => p.t * 1000 > Date.now() + cfg.marche * 60000);
+      if (!vivants || vivants.length < 3) donnees = demo();
+      erreur = '';
+    } else if (!cfg.relais) {
+      ouvrirReglages();
+      prochain = 0;
+    } else if (entre(h, NUIT_DEBUT, NUIT_FIN)) {
+      // la nuit, pas de requête : on reprend à la fin de la nuit
+      const fin = new Date(); fin.setHours(NUIT_FIN, 0, 30, 0);
+      prochain = Math.max(60, (fin - Date.now()) / 1000);
+    } else if (!enCours) {
+      enCours = true;
+      try { donnees = await interroger(cfg.relais); erreur = ''; }
+      catch (e) { erreur = e.message; prochain = INTERVALLE_ERREUR_S; }
+      enCours = false;
+    }
+    dessiner();
+    if (prochain) minuteur = setTimeout(charger, prochain * 1000);
+  }
+
+  // ---------------------------------------------------------------
+  //  Affichage
+  // ---------------------------------------------------------------
+  function classer(p, maintenant) {
+    const ecart = p.t - maintenant / 1000;              // secondes avant le départ
+    const marche = cfg.marche * 60, marge = cfg.marge * 60;
+    let etat = 'ok';
+    if (p.s) etat = 'supp';
+    else if (cfg.marche > 0 && ecart < marche) etat = 'tard';
+    else if (cfg.marche > 0 && ecart < marche + marge) etat = 'file';
+    const retard = p.a ? Math.floor((p.t - p.a + 30) / 60) : 0;
+    let minutes;
+    if (p.q && ecart < 180) minutes = 'À quai';
+    else if (ecart < 60) minutes = '0 min';
+    else if (ecart >= 3600) minutes = hhmm(p.t * 1000);
+    else minutes = Math.floor(ecart / 60) + ' min';
+    return { p, ecart, etat, retard, minutes, dest: (p.d || 'Paris').trim() };
+  }
+
+  function dessinerHero(c) {
+    const hero = $('hero'), grand = $('hGrand');
+    grand.textContent = '';
+    if (!c) {
+      hero.className = 'vide';
+      grand.textContent = '—';
+      return;
+    }
+    hero.className = cfg.marche > 0 ? c.etat : 'sansMarche';
+    if (c.p.q && c.ecart < 180) grand.textContent = 'À quai';
+    else if (c.ecart >= 3600) grand.textContent = hhmm(c.p.t * 1000);
+    else {
+      grand.textContent = Math.max(0, Math.floor(c.ecart / 60));
+      grand.append(el('small', '', 'min'));
+    }
+    const info = $('hInfo');
+    info.textContent = 'Départ ' + hhmm(c.p.t * 1000) + ' · ' + c.dest + ' ';
+    if (c.retard >= RETARD_MIN_AFFICHE) info.append(el('b', '', '+' + c.retard + ' min'));
+    const depart = Math.floor((c.ecart - cfg.marche * 60) / 60);
+    $('hPars').textContent = c.etat === 'file' ? 'Pars maintenant !'
+                           : 'Pars dans ' + depart + ' min';
+  }
+
+  function dessinerListe(classes, choisi) {
+    const ol = $('liste');
+    ol.textContent = '';
+    classes.forEach(c => {
+      const li = el('li', c.etat + (c === choisi ? ' choisi' : ''));
+      li.append(el('span', 'h', hhmm(c.p.t * 1000)));
+      li.append(el('span', 'd', c.etat === 'supp' ? 'Supprimé' : c.dest));
+      li.append(el('span', 'r', c.retard >= RETARD_MIN_AFFICHE && c.etat !== 'supp' ? '+' + c.retard : ''));
+      li.append(el('span', 'm', c.etat === 'supp' ? '' : c.minutes));
+      ol.append(li);
+    });
+    // Si tout ne tient pas : on retire d'abord un train déjà raté en tête, puis les derniers
+    const dispo = ol.clientHeight;
+    let total = 0;
+    for (const li of ol.children) total += li.offsetHeight;
+    while (total > dispo + 1 && ol.children.length > 1) {
+      const premier = ol.firstElementChild;
+      const victime = premier.classList.contains('tard') && ol.children.length > 3 ? premier : ol.lastElementChild;
+      total -= victime.offsetHeight;
+      victime.remove();
+    }
+  }
+
+  function dessiner() {
+    const maintenant = Date.now();
+    const h = new Date(maintenant).getHours();
+
+    $('heure').textContent = hhmm(maintenant);
+    $('date').textContent = dateLongue(maintenant);
+
+    // Nuit : écran noir (sur un écran OLED, le noir est éteint)
+    const nuit = !cfg.demo && entre(h, NUIT_DEBUT, NUIT_FIN);
+    document.body.classList.toggle('nuit', nuit);
+    if (nuit) { $('nHeure').textContent = hhmm(maintenant); return; }
+    document.body.classList.toggle('tamise', entre(h, TAMISE_DEBUT, TAMISE_FIN));
+
+    const age = donnees ? (maintenant - donnees.recu) / 1000 : Infinity;
+    const passages = donnees && age < TROP_VIEUX_S ? donnees.passages : [];
+    const classes = passages
+      .filter(p => p && p.t && (p.t * 1000 - maintenant > -60000 || (p.q && p.t * 1000 - maintenant > -180000)))
+      .sort((a, b) => a.t - b.t)
+      .map(p => classer(p, maintenant));
+    const choisi = classes.find(c => c.etat === 'ok' || c.etat === 'file') || null;
+
+    dessinerHero(choisi);
+    if (!choisi) {
+      $('hInfo').textContent = !donnees ? (erreur ? 'Horaires indisponibles' : 'En attente des horaires…')
+                             : age >= TROP_VIEUX_S ? 'Horaires trop anciens'
+                             : classes.length ? 'Aucun train attrapable pour l\'instant'
+                             : 'Pas de train annoncé';
+      $('hPars').textContent = '';
+    }
+    dessinerListe(classes, choisi);
+
+    const alerte = donnees && age < TROP_VIEUX_S ? donnees.alerte : '';
+    $('alerte').hidden = !alerte;
+    $('alerteTxt').textContent = alerte || '';
+
+    const etat = $('etat');
+    etat.className = '';
+    if (cfg.demo) etat.textContent = 'Mode démo · horaires fictifs';
+    else if (!cfg.relais) etat.textContent = 'Relais à régler : touche deux fois l\'écran';
+    else if (erreur) {
+      etat.className = 'attention';
+      etat.textContent = erreur + (donnees ? ' · horaires de ' + hhmm(donnees.recu) : '');
+    } else if (age > PERIME_S && donnees) {
+      etat.className = 'attention';
+      etat.textContent = 'Horaires de ' + hhmm(donnees.recu);
+    } else if (donnees) etat.textContent = 'Mis à jour à ' + hhmm(donnees.recu);
+    else etat.textContent = 'Chargement…';
+  }
+
+  // ---------------------------------------------------------------
+  //  Écran OLED : on décale tout de quelques pixels de temps en temps,
+  //  pour éviter le marquage des zones fixes.
+  // ---------------------------------------------------------------
+  function decaler() {
+    $('app').style.transform = 'translate(' + hasard(-7, 7).toFixed(1) + 'px,' + hasard(-5, 5).toFixed(1) + 'px)';
+    const t = $('nuitTxt');
+    t.style.left = hasard(25, 75).toFixed(1) + '%';
+    t.style.top = hasard(25, 75).toFixed(1) + '%';
+  }
+
+  // Garder l'écran allumé (en plus du réglage « Verrouillage auto : Jamais »)
+  let verrou = null;
+  async function garderEveille() {
+    try {
+      if (!verrou && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+        verrou = await navigator.wakeLock.request('screen');
+        verrou.addEventListener('release', () => { verrou = null; });
+      }
+    } catch (e) { verrou = null; }
+  }
+
+  // ---------------------------------------------------------------
+  //  Réglages
+  // ---------------------------------------------------------------
+  function ouvrirReglages() {
+    if (!$('reglages').hidden) return;
+    $('fRelais').value = cfg.relais || '';
+    $('fMarche').value = cfg.marche;
+    $('fMarge').value = cfg.marge;
+    $('fMsg').textContent = '';
+    $('fMsg').className = '';
+    $('fFermer').hidden = !cfg.relais && !cfg.demo;
+    $('reglages').hidden = false;
+  }
+  function fermerReglages() { $('reglages').hidden = true; }
+
+  $('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('fMsg');
+    const relais = $('fRelais').value.trim();
+    if (!/^https:\/\/\S+$/.test(relais)) {
+      msg.className = 'mal';
+      msg.textContent = 'Colle l\'adresse complète, qui commence par https://';
+      return;
+    }
+    msg.className = '';
+    msg.textContent = 'Test du relais…';
+    try {
+      const d = await interroger(relais);
+      cfg = { relais, marche: nombre($('fMarche').value, 10), marge: nombre($('fMarge').value, 3), demo: false };
+      enregistrerConfig();
+      donnees = d; erreur = '';
+      msg.className = 'bon';
+      msg.textContent = 'Ça marche : ' + d.passages.length + ' train(s) vers Paris reçus.';
+      setTimeout(() => { fermerReglages(); charger(); }, 1500);
+    } catch (err) {
+      msg.className = 'mal';
+      msg.textContent = 'Le relais ne répond pas comme prévu : ' + err.message;
+    }
+  });
+  $('fDemo').addEventListener('click', () => {
+    cfg = Object.assign({}, cfg, { demo: true });
+    enregistrerConfig();
+    donnees = null;
+    fermerReglages();
+    charger();
+  });
+  $('fFermer').addEventListener('click', fermerReglages);
+
+  // Deux touches rapprochées hors des réglages : ouvrir les réglages
+  let derniereTouche = 0;
+  document.addEventListener('pointerup', e => {
+    garderEveille();
+    if (!$('reglages').hidden) return;
+    const t = Date.now();
+    if (t - derniereTouche < 450) { derniereTouche = 0; ouvrirReglages(); }
+    else derniereTouche = t;
+  });
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.key === 'r' || e.key === 'R') ouvrirReglages();
+    if (e.key === 'Escape' && (cfg.relais || cfg.demo)) fermerReglages();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    garderEveille();
+    if (!donnees || Date.now() - donnees.recu > 20000) charger();
+  });
+  window.addEventListener('online', () => charger());
+  window.addEventListener('hashchange', () => {
+    cfg = lireConfig();
+    if (adresseAppliquee) { try { localStorage.setItem(CLE, JSON.stringify(cfg)); } catch (e) {} }
+    donnees = null; erreur = '';
+    charger();
+  });
+  window.addEventListener('resize', () => dessiner());
+
+  // Horloge, décalage anti-marquage, rechargement quotidien
+  setInterval(() => {
+    if ($('reglages').hidden) dessiner();
+    else { $('heure').textContent = hhmm(Date.now()); }
+    // une fois par jour, en pleine nuit, on recharge la page (nouvelle version, mémoire propre)
+    const h = new Date().getHours();
+    if (Date.now() - chargeLe > 6 * 3600 * 1000 && h === 3 && $('reglages').hidden) location.reload();
+  }, 1000);
+  setInterval(decaler, 120000);
+
+  garderEveille();
+  dessiner();
+  charger();
+}
+</script>
+</body>
+</html>
